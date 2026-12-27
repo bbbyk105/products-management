@@ -9,8 +9,24 @@ import {
   Form,
   Card,
   Alert,
+  Modal,
 } from "react-bootstrap";
+import {
+  BackupError,
+  parseBackup,
+  saveBackup,
+  type ImportMode,
+} from "@/lib/backup";
 import { db } from "@/lib/db";
+import {
+  compareByPurchasedAtDesc,
+  comparePrice,
+  exportFileName,
+  getPrice,
+  isInDateRange,
+  matchesSearch,
+  toCsv,
+} from "@/lib/products";
 import { Product, SortOrder, getCurrencySymbol } from "@/types/product";
 import { blobToDataUrl } from "@/utils/imageUtils";
 import ProductModal from "@/components/ProductModal";
@@ -27,6 +43,8 @@ export default function Home() {
   const [sortOrder, setSortOrder] = useState<SortOrder>("purchasedAtDesc");
   const [loading, setLoading] = useState(true);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [pendingImport, setPendingImport] = useState<Product[] | null>(null);
+  const [importing, setImporting] = useState(false);
 
   // 商品を読み込む
   const loadProducts = useCallback(async () => {
@@ -78,31 +96,21 @@ export default function Home() {
 
     // 検索（商品番号と商品名の部分一致）
     if (searchQuery) {
-      const query = searchQuery.toLowerCase();
-      filtered = filtered.filter(
-        (p) =>
-          p.productCode.toLowerCase().includes(query) ||
-          p.name.toLowerCase().includes(query)
-      );
+      filtered = filtered.filter((p) => matchesSearch(p, searchQuery));
     }
 
     // 日付フィルタ
-    if (dateFrom) {
-      filtered = filtered.filter((p) => p.purchasedAt >= dateFrom);
-    }
-    if (dateTo) {
-      filtered = filtered.filter((p) => p.purchasedAt <= dateTo);
-    }
+    filtered = filtered.filter((p) => isInDateRange(p, dateFrom, dateTo));
 
     // ソート
     filtered.sort((a, b) => {
       switch (sortOrder) {
         case "purchasedAtDesc":
-          return b.purchasedAt.localeCompare(a.purchasedAt);
+          return compareByPurchasedAtDesc(a, b);
         case "priceAsc":
-          return a.price - b.price;
+          return comparePrice("asc")(a, b);
         case "priceDesc":
-          return b.price - a.price;
+          return comparePrice("desc")(a, b);
         default:
           return 0;
       }
@@ -309,7 +317,7 @@ export default function Home() {
             purchasedAt: string;
             productCode: string;
             name: string;
-            price: number;
+            price?: number;
             quantity?: number;
             currency?: string;
             image?: string;
@@ -318,7 +326,7 @@ export default function Home() {
             purchasedAt: product.purchasedAt,
             productCode: product.productCode,
             name: product.name,
-            price: product.price,
+            price: getPrice(product),
             quantity: product.quantity,
             currency: product.currency || "JPY",
           };
@@ -342,9 +350,7 @@ export default function Home() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `products-backup-${
-        new Date().toISOString().split("T")[0]
-      }.json`;
+      a.download = exportFileName("products-backup", "json");
       a.click();
       URL.revokeObjectURL(url);
     } catch (error) {
@@ -353,83 +359,42 @@ export default function Home() {
     }
   };
 
-  // JSONインポート
+  // JSONインポート（全件を確認してから、追加か置き換えかを選んでもらう）
   const handleImportJSON = async (
     event: React.ChangeEvent<HTMLInputElement>
   ) => {
-    const file = event.target.files?.[0];
+    const input = event.target;
+    const file = input.files?.[0];
     if (!file) return;
 
     try {
-      const text = await file.text();
-      const importData = JSON.parse(text);
+      setPendingImport(await parseBackup(JSON.parse(await file.text())));
+    } catch (error) {
+      console.error("Error reading JSON:", error);
+      const reason =
+        error instanceof BackupError
+          ? error.message
+          : "JSONファイルとして読み取れません";
+      alert(`インポートできませんでした。データは変わっていません。\n${reason}`);
+    } finally {
+      // ファイル入力のリセット
+      input.value = "";
+    }
+  };
 
-      if (!Array.isArray(importData)) {
-        alert("無効なJSON形式です");
-        return;
-      }
-
-      const mode = confirm(
-        "上書きモードでインポートしますか？\n（OK: 上書き / キャンセル: 追加）"
-      );
-
-      if (mode) {
-        // 上書きモード：すべて削除してから追加
-        await db.products.clear();
-      }
-
-      // データを変換して追加
-      for (const item of importData) {
-        const productData: {
-          purchasedAt: string;
-          productCode: string;
-          name: string;
-          price: number;
-          quantity?: number;
-          currency?: string;
-          image: Blob | null;
-          id?: number;
-        } = {
-          purchasedAt: item.purchasedAt,
-          productCode: item.productCode,
-          name: item.name,
-          price: item.price,
-          quantity: item.quantity,
-          currency: item.currency || "JPY",
-          image: null,
-        };
-
-        // 画像データをBlobに変換（Data URL形式）
-        if (item.image && typeof item.image === "string") {
-          if (item.image.startsWith("data:")) {
-            // Data URLからBlobに変換
-            const response = await fetch(item.image);
-            const blob = await response.blob();
-            productData.image = blob;
-          }
-        }
-
-        if (mode) {
-          // 上書きモード：IDを保持
-          if (item.id) {
-            await db.products.add({ ...productData, id: item.id });
-          } else {
-            await db.products.add(productData);
-          }
-        } else {
-          // 追加モード
-          await db.products.add(productData);
-        }
-      }
-
+  const handleConfirmImport = async (mode: ImportMode) => {
+    if (!pendingImport) return;
+    try {
+      setImporting(true);
+      await saveBackup(db, pendingImport, mode);
+      setPendingImport(null);
       await loadProducts();
       alert("インポートが完了しました");
     } catch (error) {
       console.error("Error importing JSON:", error);
-      alert("インポートに失敗しました");
+      alert("インポートに失敗しました。データは変わっていません。");
     } finally {
-      // ファイル入力のリセット
-      event.target.value = "";
+      setImporting(false);
     }
   };
 
@@ -437,31 +402,7 @@ export default function Home() {
   const handleExportCSV = async () => {
     try {
       const allProducts = await db.products.toArray();
-      const headers = [
-        "仕入れ日",
-        "商品番号",
-        "商品名",
-        "個数",
-        "価格",
-        "通貨",
-      ];
-      const rows = allProducts.map((product) => {
-        // 価格を文字列に変換（カンマを含む可能性があるためクォートで囲む）
-        const priceStr = product.price.toLocaleString();
-        return [
-          product.purchasedAt,
-          product.productCode,
-          `"${product.name.replace(/"/g, '""')}"`, // CSVエスケープ
-          product.quantity || "",
-          `"${priceStr}"`, // 価格をクォートで囲む
-          product.currency || "JPY",
-        ];
-      });
-
-      const csvContent = [
-        headers.join(","),
-        ...rows.map((row) => row.join(",")),
-      ].join("\n");
+      const csvContent = toCsv(allProducts);
 
       // BOMを追加してExcelで正しく表示されるようにする
       const bom = "\uFEFF";
@@ -471,7 +412,7 @@ export default function Home() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `products-${new Date().toISOString().split("T")[0]}.csv`;
+      a.download = exportFileName("products", "csv");
       a.click();
       URL.revokeObjectURL(url);
     } catch (error) {
@@ -637,6 +578,46 @@ export default function Home() {
             onSave={handleSave}
             product={editingProduct}
           />
+
+          <Modal
+            show={pendingImport !== null}
+            onHide={() => {
+              if (!importing) setPendingImport(null);
+            }}
+            centered
+          >
+            <Modal.Header closeButton>
+              <Modal.Title className="h5">JSONインポート</Modal.Title>
+            </Modal.Header>
+            <Modal.Body>
+              {pendingImport?.length ?? 0}件の商品をインポートします。
+              {products.length > 0 &&
+                `「置き換え」を選ぶと、今の商品${products.length}件は削除されます。`}
+            </Modal.Body>
+            <Modal.Footer>
+              <Button
+                variant="secondary"
+                onClick={() => setPendingImport(null)}
+                disabled={importing}
+              >
+                キャンセル
+              </Button>
+              <Button
+                variant="outline-danger"
+                onClick={() => handleConfirmImport("replace")}
+                disabled={importing}
+              >
+                置き換え
+              </Button>
+              <Button
+                variant="primary"
+                onClick={() => handleConfirmImport("add")}
+                disabled={importing}
+              >
+                追加
+              </Button>
+            </Modal.Footer>
+          </Modal>
         </Col>
       </Row>
     </Container>

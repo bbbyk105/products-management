@@ -3,7 +3,7 @@ export interface Product {
   purchasedAt: string; // YYYY-MM-DD
   productCode: string;
   name: string;
-  price: number;
+  price?: number; // 前のバックアップには、価格の無い商品がある
   quantity?: number; // 個数
   currency?: string; // 通貨コード（JPY, USD, EURなど）
   image: Blob | ArrayBuffer | null; // IndexedDB保存用にArrayBufferも許可

@@ -1,7 +1,16 @@
 'use client';
 
 import { Table, Button, ButtonGroup, Card, Form } from 'react-bootstrap';
+import { getPrice } from '@/lib/products';
 import { Product, getCurrencySymbol } from '@/types/product';
+
+const MISSING = <span className="fw-normal text-muted">未入力</span>;
+
+function formatPrice(product: Product) {
+  const price = getPrice(product);
+  if (price === undefined) return MISSING;
+  return `${getCurrencySymbol(product.currency)}${price.toLocaleString()}`;
+}
 
 interface ProductTableProps {
   products: Product[];
@@ -39,7 +48,6 @@ export default function ProductTable({
       ) : (
         <div className="d-flex flex-column gap-3">
           {products.map((product) => {
-            const currencySymbol = getCurrencySymbol(product.currency);
             const isSelected = product.id ? selectedIds.has(product.id) : false;
             return (
               <Card key={product.id}>
@@ -80,14 +88,14 @@ export default function ProductTable({
                       )}
                     </div>
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div className="fw-bold mb-1 text-truncate">{product.name}</div>
-                      <div className="small text-muted mb-1">商品番号: {product.productCode}</div>
-                      <div className="small text-muted mb-1">仕入れ日: {product.purchasedAt}</div>
+                      <div className="fw-bold mb-1 text-truncate">{product.name || MISSING}</div>
+                      <div className="small text-muted mb-1">商品番号: {product.productCode || MISSING}</div>
+                      <div className="small text-muted mb-1">仕入れ日: {product.purchasedAt || MISSING}</div>
                       {product.quantity && (
                         <div className="small text-muted mb-1">個数: {product.quantity}</div>
                       )}
                       <div className="fw-bold text-primary">
-                        {currencySymbol}{product.price.toLocaleString()}
+                        {formatPrice(product)}
                       </div>
                     </div>
                   </div>
@@ -153,7 +161,6 @@ export default function ProductTable({
               </tr>
             ) : (
               products.map((product) => {
-                const currencySymbol = getCurrencySymbol(product.currency);
                 const isSelected = product.id ? selectedIds.has(product.id) : false;
                 return (
                   <tr key={product.id}>
@@ -190,11 +197,11 @@ export default function ProductTable({
                         </div>
                       )}
                     </td>
-                    <td>{product.purchasedAt}</td>
-                    <td>{product.productCode}</td>
-                    <td>{product.name}</td>
+                    <td>{product.purchasedAt || MISSING}</td>
+                    <td>{product.productCode || MISSING}</td>
+                    <td>{product.name || MISSING}</td>
                     <td>{product.quantity || '-'}</td>
-                    <td>{currencySymbol}{product.price.toLocaleString()}</td>
+                    <td>{formatPrice(product)}</td>
                     <td>
                       <ButtonGroup size="sm">
                         <Button variant="outline-primary" onClick={() => onEdit(product)}>
