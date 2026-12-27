@@ -4,6 +4,8 @@ import { useState, useEffect, useCallback } from 'react';
 import { Modal, Button, Form } from 'react-bootstrap';
 import { Product, CURRENCIES } from '@/types/product';
 import { resizeAndCompressImage } from '@/utils/imageUtils';
+import { toDateInputValue } from '@/lib/date';
+import { getPrice } from '@/lib/products';
 import { db } from '@/lib/db';
 
 interface ProductModalProps {
@@ -63,10 +65,10 @@ export default function ProductModal({ show, onHide, onSave, product }: ProductM
   useEffect(() => {
     if (product) {
       setFormData({
-        purchasedAt: product.purchasedAt,
-        productCode: product.productCode,
-        name: product.name,
-        price: product.price.toString(),
+        purchasedAt: product.purchasedAt ?? '',
+        productCode: product.productCode ?? '',
+        name: product.name ?? '',
+        price: getPrice(product)?.toString() ?? '',
         quantity: product.quantity?.toString() || '',
         currency: product.currency || 'JPY',
       });
@@ -74,7 +76,7 @@ export default function ProductModal({ show, onHide, onSave, product }: ProductM
         setImagePreview(product.imageUrl);
       }
     } else {
-      const today = new Date().toISOString().split('T')[0];
+      const today = toDateInputValue();
       setFormData({
         purchasedAt: today,
         productCode: '',
@@ -98,7 +100,7 @@ export default function ProductModal({ show, onHide, onSave, product }: ProductM
   }, [formData.purchasedAt, product, generateProductCode]);
 
   const resetForm = () => {
-    const today = new Date().toISOString().split('T')[0];
+    const today = toDateInputValue();
     setFormData({
       purchasedAt: today,
       productCode: '',
